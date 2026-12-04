@@ -59,6 +59,27 @@ type ClientWithDbFields = EmpresaCliente & {
   arquivado?: boolean | number | string;
 };
 
+interface ClienteAcessoPortal {
+  id: number;
+  cliente_id: string;
+  nome?: string | null;
+  usuario: string;
+  ativo: boolean;
+  tem_senha?: boolean;
+  data_criacao?: string | null;
+  data_atualizacao?: string | null;
+}
+
+interface ClienteAcessoForm {
+  nome: string;
+  usuario: string;
+  senha: string;
+  ativo: boolean;
+}
+
+const CLIENT_ACCESS_API =
+  "https://sothink.com.br/app/api/clientes_acessos";
+
 const isEnabled = (value: any) =>
   value === true || value === 1 || value === "1" || value === "true";
 
@@ -156,6 +177,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [responsaveis, setResponsaveis] = useState<ResponsavelCliente[]>([]);
   const [clientes, setClientes] = useState<ClientWithDbFields[]>([]);
   const [loadingClientes, setLoadingClientes] = useState(false);
+
+  // Múltiplos acessos ao Portal do Cliente
+  const [clientAccesses, setClientAccesses] = useState<ClienteAcessoPortal[]>([]);
+  const [loadingClientAccesses, setLoadingClientAccesses] = useState(false);
+  const [savingClientAccess, setSavingClientAccess] = useState(false);
+  const [accessFormOpen, setAccessFormOpen] = useState(false);
+  const [editingAccessId, setEditingAccessId] = useState<number | null>(null);
+  const [showAccessPassword, setShowAccessPassword] = useState(false);
+  const [accessForm, setAccessForm] = useState<ClienteAcessoForm>({
+    nome: "",
+    usuario: "",
+    senha: "",
+    ativo: true,
+  });
 
   // Conversa compartilhada entre cliente e agência
   const [commentJob, setCommentJob] = useState<Job | null>(null);
@@ -256,6 +291,229 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     carregarClientes(undefined, showArchived);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showArchived]);
+
+  const resetClientAccessForm = () => {
+    setEditingAccessId(null);
+    setAccessForm({
+      nome: "",
+      usuario: "",
+      senha: "",
+      ativo: true,
+    });
+    setShowAccessPassword(false);
+    setAccessFormOpen(false);
+  };
+
+  const carregarAcessosCliente = async (clienteId: string) => {
+    if (!clienteId) {
+      setClientAccesses([]);
+      return;
+    }
+
+    try {
+      setLoadingClientAccesses(true);
+
+      const response = await fetch(
+        `${CLIENT_ACCESS_API}?action=list&cliente_id=${encodeURIComponent(
+          clienteId,
+        )}`,
+        { cache: "no-store" },
+      );
+
+      const data = await response.json();
+
+      if (!response.ok || data?.sucesso === false) {
+        throw new Error(
+          data?.erro || "Não foi possível carregar os acessos do cliente.",
+        );
+      }
+
+      setClientAccesses(Array.isArray(data?.dados) ? data.dados : []);
+    } catch (error: any) {
+      console.error("Erro ao carregar acessos do cliente:", error);
+      setClientAccesses([]);
+      showToast(
+        "error",
+        "Erro ao carregar acessos",
+        error?.message || "Não foi possível carregar os logins adicionais.",
+      );
+    } finally {
+      setLoadingClientAccesses(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedClient?.id && clientDetailTab === "config") {
+      carregarAcessosCliente(String(selectedClient.id));
+    } else {
+      setClientAccesses([]);
+      resetClientAccessForm();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedClient?.id, clientDetailTab]);
+
+  const abrirNovoAcessoCliente = () => {
+    setEditingAccessId(null);
+    setAccessForm({
+      nome: "",
+      usuario: "",
+      senha: "",
+      ativo: true,
+    });
+    setShowAccessPassword(false);
+    setAccessFormOpen(true);
+  };
+
+  const editarAcessoCliente = (acesso: ClienteAcessoPortal) => {
+    setEditingAccessId(acesso.id);
+    setAccessForm({
+      nome: safe(acesso.nome),
+      usuario: safe(acesso.usuario),
+      senha: "",
+      ativo: isEnabled(acesso.ativo),
+    });
+    setShowAccessPassword(false);
+    setAccessFormOpen(true);
+  };
+
+  const salvarAcessoCliente = async () => {
+    if (!selectedClient?.id) return;
+
+    if (!accessForm.usuario.trim()) {
+      showToast("error", "Informe o login / usuário");
+      return;
+    }
+
+    if (!editingAccessId && !accessForm.senha.trim()) {
+      showToast("error", "Informe a senha do novo acesso");
+      return;
+    }
+
+    try {
+      setSavingClientAccess(true);
+
+      const form = new FormData();
+      form.append("action", editingAccessId ? "update" : "create");
+
+      if (editingAccessId) {
+        form.append("id", String(editingAccessId));
+      } else {
+        form.append("cliente_id", String(selectedClient.id));
+      }
+
+      form.append("nome", accessForm.nome.trim());
+      form.append("usuario", accessForm.usuario.trim());
+      form.append("ativo", accessForm.ativo ? "1" : "0");
+
+      if (accessForm.senha.trim()) {
+        form.append("senha", accessForm.senha);
+      }
+
+      const response = await fetch(CLIENT_ACCESS_API, {
+        method: "POST",
+        body: form,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || data?.sucesso === false) {
+        throw new Error(
+          data?.erro || "Não foi possível salvar o acesso do cliente.",
+        );
+      }
+
+      await carregarAcessosCliente(String(selectedClient.id));
+      resetClientAccessForm();
+
+      showToast(
+        "success",
+        editingAccessId ? "Acesso atualizado!" : "Novo acesso criado!",
+        "Este usuário entra no mesmo Portal do Cliente desta empresa.",
+      );
+    } catch (error: any) {
+      console.error("Erro ao salvar acesso do cliente:", error);
+      showToast(
+        "error",
+        "Erro ao salvar acesso",
+        error?.message || "Não foi possível salvar este login.",
+      );
+    } finally {
+      setSavingClientAccess(false);
+    }
+  };
+
+  const alternarAcessoCliente = async (acesso: ClienteAcessoPortal) => {
+    try {
+      const form = new FormData();
+      form.append("action", "update");
+      form.append("id", String(acesso.id));
+      form.append("ativo", isEnabled(acesso.ativo) ? "0" : "1");
+
+      const response = await fetch(CLIENT_ACCESS_API, {
+        method: "POST",
+        body: form,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || data?.sucesso === false) {
+        throw new Error(
+          data?.erro || "Não foi possível alterar o acesso.",
+        );
+      }
+
+      await carregarAcessosCliente(String(selectedClient?.id || ""));
+    } catch (error: any) {
+      showToast(
+        "error",
+        "Erro ao alterar acesso",
+        error?.message || "Não foi possível alterar este login.",
+      );
+    }
+  };
+
+  const excluirAcessoCliente = async (acesso: ClienteAcessoPortal) => {
+    if (
+      !confirm(
+        `Excluir o acesso ${acesso.usuario}? Este usuário não conseguirá mais entrar no portal.`,
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const form = new FormData();
+      form.append("action", "delete");
+      form.append("id", String(acesso.id));
+
+      const response = await fetch(CLIENT_ACCESS_API, {
+        method: "POST",
+        body: form,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || data?.sucesso === false) {
+        throw new Error(
+          data?.erro || "Não foi possível excluir o acesso.",
+        );
+      }
+
+      await carregarAcessosCliente(String(selectedClient?.id || ""));
+
+      if (editingAccessId === acesso.id) {
+        resetClientAccessForm();
+      }
+
+      showToast("success", "Acesso excluído!");
+    } catch (error: any) {
+      showToast(
+        "error",
+        "Erro ao excluir acesso",
+        error?.message || "Não foi possível excluir este login.",
+      );
+    }
+  };
 
   const filteredClients = useMemo(() => {
     const termo = searchTerm.trim().toLowerCase();
@@ -1312,19 +1570,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           )}
 
           {clientDetailTab === "config" && (
-            <div className="max-w-2xl pt-2">
+            <div className="max-w-3xl pt-2 space-y-5">
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-5 space-y-5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                      <Lock className="w-4 h-4 text-indigo-500" /> Acesso ao
-                      Portal do Cliente
+                      <Lock className="w-4 h-4 text-indigo-500" /> Acesso
+                      principal / legado
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Dados utilizados pelo cliente para entrar na Área do
-                      Cliente.
+                      O login que já existia no cadastro da empresa continua
+                      funcionando normalmente.
                     </p>
                   </div>
+
                   <span
                     className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
                       isEnabled(selectedClient.permitir_acesso)
@@ -1333,13 +1592,13 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     }`}
                   >
                     {isEnabled(selectedClient.permitir_acesso)
-                      ? "LIBERADO"
-                      : "BLOQUEADO"}
+                      ? "PORTAL LIBERADO"
+                      : "PORTAL BLOQUEADO"}
                   </span>
                 </div>
 
                 <CredentialRow
-                  label="Login"
+                  label="Login principal"
                   value={
                     selectedClient.login_cliente ||
                     selectedClient.username ||
@@ -1358,7 +1617,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
                 <div className="space-y-1">
                   <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-                    Senha
+                    Senha principal
                   </span>
                   <div className="flex gap-2">
                     <code className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200">
@@ -1375,6 +1634,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       type="button"
                       onClick={() => setShowDetailPassword((v) => !v)}
                       className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-indigo-500"
+                      title={
+                        showDetailPassword ? "Ocultar senha" : "Mostrar senha"
+                      }
                     >
                       {showDetailPassword ? (
                         <EyeOff className="w-4 h-4" />
@@ -1388,10 +1650,278 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openEditClientModal(selectedClient)}
-                  className="w-fit px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2"
+                  className="w-fit px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white text-xs font-bold flex items-center gap-2"
                 >
-                  <Edit2 className="w-4 h-4" /> Editar login, senha e dados
+                  <Edit2 className="w-4 h-4" /> Editar acesso principal
                 </button>
+              </div>
+
+              <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/15 p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <UserCheck className="w-4 h-4 text-indigo-500" />
+                      Acessos adicionais
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Todos estes usuários acessam o mesmo portal de{" "}
+                      <strong>
+                        {selectedClient.nome_fantasia ||
+                          selectedClient.razao_social}
+                      </strong>
+                      .
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={abrirNovoAcessoCliente}
+                    disabled={!isEnabled(selectedClient.permitir_acesso)}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Plus className="w-4 h-4" /> Novo acesso
+                  </button>
+                </div>
+
+                {!isEnabled(selectedClient.permitir_acesso) && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
+                    O portal está bloqueado para esta empresa. Libere o acesso
+                    principal para permitir qualquer login.
+                  </div>
+                )}
+
+                {accessFormOpen && (
+                  <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-white dark:bg-slate-900 p-4 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        {editingAccessId
+                          ? "Editar acesso adicional"
+                          : "Criar novo acesso adicional"}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={resetClientAccessForm}
+                        disabled={savingClientAccess}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Field label="Nome da pessoa">
+                        <input
+                          type="text"
+                          value={accessForm.nome}
+                          onChange={(e) =>
+                            setAccessForm((prev) => ({
+                              ...prev,
+                              nome: e.target.value,
+                            }))
+                          }
+                          className={inputClass}
+                          placeholder="Ex.: Jéssica - Comercial"
+                        />
+                      </Field>
+
+                      <Field label="Login / Usuário *">
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          value={accessForm.usuario}
+                          onChange={(e) =>
+                            setAccessForm((prev) => ({
+                              ...prev,
+                              usuario: e.target.value,
+                            }))
+                          }
+                          className={inputClass}
+                          placeholder="Ex.: jessica.cast"
+                        />
+                      </Field>
+
+                      <Field
+                        label={
+                          editingAccessId
+                            ? "Nova senha (opcional)"
+                            : "Senha *"
+                        }
+                      >
+                        <div className="relative">
+                          <input
+                            type={showAccessPassword ? "text" : "password"}
+                            autoComplete="new-password"
+                            value={accessForm.senha}
+                            onChange={(e) =>
+                              setAccessForm((prev) => ({
+                                ...prev,
+                                senha: e.target.value,
+                              }))
+                            }
+                            className={`${inputClass} pr-11`}
+                            placeholder={
+                              editingAccessId
+                                ? "Deixe vazio para manter"
+                                : "Senha de acesso"
+                            }
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowAccessPassword((v) => !v)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-indigo-500"
+                          >
+                            {showAccessPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </Field>
+
+                      <label className="flex items-center gap-3 self-end min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={accessForm.ativo}
+                          onChange={(e) =>
+                            setAccessForm((prev) => ({
+                              ...prev,
+                              ativo: e.target.checked,
+                            }))
+                          }
+                          className="w-4 h-4 accent-indigo-600"
+                        />
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Acesso ativo
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={resetClientAccessForm}
+                        disabled={savingClientAccess}
+                        className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Cancelar
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={salvarAcessoCliente}
+                        disabled={savingClientAccess}
+                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                      >
+                        {savingClientAccess && (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        )}
+                        {editingAccessId ? "Salvar acesso" : "Criar acesso"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {loadingClientAccesses ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Carregando acessos...
+                  </div>
+                ) : clientAccesses.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-8 text-center">
+                    <Lock className="w-7 h-7 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+                    <p className="text-xs font-bold text-slate-500">
+                      Nenhum acesso adicional cadastrado.
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      O acesso principal acima continua funcionando.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {clientAccesses.map((acesso) => (
+                      <div
+                        key={acesso.id}
+                        className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4"
+                      >
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                {safe(acesso.nome) || "Usuário do portal"}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[9px] font-black ${
+                                  isEnabled(acesso.ativo)
+                                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
+                                    : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                                }`}
+                              >
+                                {isEnabled(acesso.ativo) ? "ATIVO" : "INATIVO"}
+                              </span>
+                            </div>
+
+                            <div className="mt-2 flex items-center gap-2">
+                              <code className="min-w-0 truncate rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200">
+                                {acesso.usuario}
+                              </code>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(
+                                    `acesso-${acesso.id}`,
+                                    acesso.usuario,
+                                  )
+                                }
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                title="Copiar login"
+                              >
+                                {copiedField === `acesso-${acesso.id}` ? (
+                                  <Check className="w-4 h-4 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => editarAcessoCliente(acesso)}
+                              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" /> Editar
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => alternarAcessoCliente(acesso)}
+                              className={`px-3 py-2 rounded-xl text-xs font-bold ${
+                                isEnabled(acesso.ativo)
+                                  ? "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300"
+                                  : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-300"
+                              }`}
+                            >
+                              {isEnabled(acesso.ativo) ? "Desativar" : "Ativar"}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => excluirAcessoCliente(acesso)}
+                              className="p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950/30 dark:text-rose-400"
+                              title="Excluir acesso"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1865,7 +2395,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </FormSection>
 
               <FormSection
-                title="Acesso à Área do Cliente"
+                title="Acesso principal à Área do Cliente"
                 icon={<Lock className="w-4 h-4 text-indigo-500" />}
               >
                 <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-4">
@@ -1941,6 +2471,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </div>
                     </Field>
                   </div>
+
+                  <p className="text-[10px] leading-relaxed text-indigo-600 dark:text-indigo-300">
+                    Este é o acesso principal/legado da empresa. Depois de salvar
+                    o cliente, use a aba <strong>Configurações</strong> para criar
+                    quantos acessos adicionais forem necessários.
+                  </p>
                 </div>
               </FormSection>
 

@@ -28,6 +28,8 @@ interface ClientDashboardTrafegoProps {
 
   showToast: (type: 'success' | 'error' | 'info', title: string, desc?: string) => void;
 
+  allowedViews?: Array<'geral' | 'sites' | 'custos' | 'leads'>;
+
 }
 
 
@@ -195,9 +197,24 @@ export const ClientDashboardTrafego: React.FC<ClientDashboardTrafegoProps> = ({
 
   showToast,
 
+  allowedViews,
+
 }) => {
 
-  const [activeView, setActiveView] = useState<DashboardView>('menu');
+  const normalizedAllowedViews = useMemo<DashboardView[]>(() => {
+    const validViews: DashboardView[] = ['geral', 'sites', 'custos', 'leads'];
+
+    if (!Array.isArray(allowedViews)) return validViews;
+
+    return validViews.filter((view) => allowedViews.includes(view));
+  }, [allowedViews]);
+
+  const singleAllowedView =
+    normalizedAllowedViews.length === 1 ? normalizedAllowedViews[0] : null;
+
+  const [activeView, setActiveView] = useState<DashboardView>(
+    singleAllowedView || 'menu',
+  );
 
   const [mesAno, setMesAno] = useState(new Date().toISOString().slice(0, 7));
 
@@ -217,68 +234,84 @@ export const ClientDashboardTrafego: React.FC<ClientDashboardTrafegoProps> = ({
 
 
 
+  useEffect(() => {
+    if (singleAllowedView) {
+      setActiveView(singleAllowedView);
+      return;
+    }
+
+    if (
+      activeView !== 'menu' &&
+      !normalizedAllowedViews.includes(activeView)
+    ) {
+      setActiveView('menu');
+    }
+  }, [singleAllowedView, normalizedAllowedViews, activeView]);
+
   const fetchDashboard = async () => {
 
     setLoading(true);
 
     try {
 
-      const [resCampanhas, resSites, resCustos, resLeads] = await Promise.all([
+      const canGeral = normalizedAllowedViews.includes('geral');
+      const canSites = normalizedAllowedViews.includes('sites');
+      const canCustos = normalizedAllowedViews.includes('custos');
+      const canLeads = normalizedAllowedViews.includes('leads');
 
-        fetch(`${API_BASE}/trafego?action=read`),
+      const [dataCampanhas, dataSites, dataCustos, dataLeads] =
+        await Promise.all([
+          canGeral
+            ? fetch(`${API_BASE}/trafego?action=read`).then((res) => res.json())
+            : Promise.resolve([]),
 
-        fetch(`${API_BASE}/api_sites?action=read&mes_ano=${encodeURIComponent(mesAno)}`),
+          canSites
+            ? fetch(
+                `${API_BASE}/api_sites?action=read&mes_ano=${encodeURIComponent(
+                  mesAno,
+                )}`,
+              ).then((res) => res.json())
+            : Promise.resolve([]),
 
-        fetch(`${API_BASE}/api_diario?tipo=custos&action=read&mes_ano=${encodeURIComponent(mesAno)}`),
+          canCustos
+            ? fetch(
+                `${API_BASE}/api_diario?tipo=custos&action=read&mes_ano=${encodeURIComponent(
+                  mesAno,
+                )}`,
+              ).then((res) => res.json())
+            : Promise.resolve([]),
 
-        fetch(
+          canLeads
+            ? fetch(
+                `${API_BASE}/api_diario?tipo=leads&action=read_client&mes_ano=${encodeURIComponent(
+                  mesAno,
+                )}&cliente_id=${encodeURIComponent(String(client.id))}`,
+              ).then((res) => res.json())
+            : Promise.resolve([]),
+        ]);
 
-          `${API_BASE}/api_diario?tipo=leads&action=read_client&mes_ano=${encodeURIComponent(
+      setCampanhas(
+        canGeral && Array.isArray(dataCampanhas) ? dataCampanhas : [],
+      );
 
-            mesAno
+      setSites(
+        canSites && Array.isArray(dataSites) ? dataSites : [],
+      );
 
-          )}&cliente_id=${encodeURIComponent(String(client.id))}`
+      setCustos(
+        canCustos && Array.isArray(dataCustos) ? dataCustos : [],
+      );
 
-        ),
-
-      ]);
-
-
-
-      const [dataCampanhas, dataSites, dataCustos, dataLeads] = await Promise.all([
-
-        resCampanhas.json(),
-
-        resSites.json(),
-
-        resCustos.json(),
-
-        resLeads.json(),
-
-      ]);
-
-
-
-      setCampanhas(Array.isArray(dataCampanhas) ? dataCampanhas : []);
-
-      setSites(Array.isArray(dataSites) ? dataSites : []);
-
-      setCustos(Array.isArray(dataCustos) ? dataCustos : []);
-
-
-
-      if (Array.isArray(dataLeads)) {
-
-        setLeads(dataLeads);
-
-      } else if (dataLeads?.erro) {
-
-        throw new Error(dataLeads.erro);
-
+      if (canLeads) {
+        if (Array.isArray(dataLeads)) {
+          setLeads(dataLeads);
+        } else if (dataLeads?.erro) {
+          throw new Error(dataLeads.erro);
+        } else {
+          setLeads([]);
+        }
       } else {
-
         setLeads([]);
-
       }
 
     } catch (err: any) {
@@ -309,7 +342,7 @@ export const ClientDashboardTrafego: React.FC<ClientDashboardTrafegoProps> = ({
 
     fetchDashboard();
 
-  }, [mesAno, client.id]);
+  }, [mesAno, client.id, normalizedAllowedViews.join('|')]);
 
 
 
@@ -511,7 +544,7 @@ export const ClientDashboardTrafego: React.FC<ClientDashboardTrafegoProps> = ({
 
       },
 
-    ];
+    ].filter((card) => normalizedAllowedViews.includes(card.id));
 
 
 
@@ -583,19 +616,31 @@ export const ClientDashboardTrafego: React.FC<ClientDashboardTrafegoProps> = ({
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
 
-        <button
+        {!singleAllowedView ? (
+          <button
 
-          type="button"
+            type="button"
 
-          onClick={() => setActiveView('menu')}
+            onClick={() => setActiveView('menu')}
 
-          className="text-xs font-bold text-slate-300 hover:text-white flex items-center gap-1.5"
+            className="text-xs font-bold text-slate-300 hover:text-white flex items-center gap-1.5"
 
-        >
+          >
 
-          <ArrowLeft className="w-4 h-4" /> Voltar ao Dashboard
+            <ArrowLeft className="w-4 h-4" /> Voltar ao Dashboard
 
-        </button>
+          </button>
+        ) : (
+          <div className="text-xs font-extrabold text-white">
+            {singleAllowedView === 'leads'
+              ? 'Controle de Leads'
+              : singleAllowedView === 'sites'
+                ? 'Controle de Sites'
+                : singleAllowedView === 'custos'
+                  ? 'Custo por Resultado'
+                  : 'Controle Geral de Verbas'}
+          </div>
+        )}
 
 
 

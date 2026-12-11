@@ -50,6 +50,25 @@ interface ClientPortalViewProps {
 
 type ClientTab = "dashboard" | "jobs" | "atas" | "relatorios";
 
+type ClientAccessPermission =
+  | "trafego_leads"
+  | "trafego_sites"
+  | "trafego_geral"
+  | "trafego_custos"
+  | "jobs"
+  | "atas"
+  | "relatorios";
+
+const ALL_CLIENT_ACCESS_PERMISSIONS: ClientAccessPermission[] = [
+  "trafego_leads",
+  "trafego_sites",
+  "trafego_geral",
+  "trafego_custos",
+  "jobs",
+  "atas",
+  "relatorios",
+];
+
 const formatDateSafe = (date?: string) => {
   if (!date || date === "0000-00-00") return "-";
 
@@ -253,7 +272,51 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
   showToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<ClientTab>("dashboard");
+  const accessPermissions = useMemo<ClientAccessPermission[]>(() => {
+    const raw = (client as any).acesso_permissoes;
+
+    // Login principal/legado não possui restrição e continua completo.
+    if ((client as any).acesso_multiplo !== true) {
+      return [...ALL_CLIENT_ACCESS_PERMISSIONS];
+    }
+
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return [...ALL_CLIENT_ACCESS_PERMISSIONS];
+    }
+
+    return ALL_CLIENT_ACCESS_PERMISSIONS.filter((permission) =>
+      raw.includes(permission),
+    );
+  }, [client]);
+
+  const hasPermission = (permission: ClientAccessPermission) =>
+    accessPermissions.includes(permission);
+
+  const allowedTrafficViews = useMemo(
+    () =>
+      [
+        hasPermission("trafego_geral") ? ("geral" as const) : null,
+        hasPermission("trafego_sites") ? ("sites" as const) : null,
+        hasPermission("trafego_custos") ? ("custos" as const) : null,
+        hasPermission("trafego_leads") ? ("leads" as const) : null,
+      ].filter(
+        (
+          view,
+        ): view is "geral" | "sites" | "custos" | "leads" =>
+          Boolean(view),
+      ),
+    [accessPermissions],
+  );
+
+  const firstAllowedTab = (): ClientTab => {
+    if (allowedTrafficViews.length > 0) return "dashboard";
+    if (hasPermission("jobs")) return "jobs";
+    if (hasPermission("atas")) return "atas";
+    if (hasPermission("relatorios")) return "relatorios";
+    return "dashboard";
+  };
+
+  const [activeTab, setActiveTab] = useState<ClientTab>(() => firstAllowedTab());
 
   // Cada clique em Dashboard recria a visão inicial do painel.
   const [dashboardKey, setDashboardKey] = useState(0);
@@ -489,20 +552,51 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
   };
 
   const tabs = [
-    { id: "dashboard" as const, label: "Dashboard", icon: LayoutDashboard },
+    ...(allowedTrafficViews.length > 0
+      ? [
+          {
+            id: "dashboard" as const,
+            label:
+              allowedTrafficViews.length === 1 &&
+              allowedTrafficViews[0] === "leads"
+                ? "Controle de Leads"
+                : "Tráfego",
+            icon:
+              allowedTrafficViews.length === 1 &&
+              allowedTrafficViews[0] === "leads"
+                ? CheckSquare
+                : LayoutDashboard,
+          },
+        ]
+      : []),
 
-    {
-      id: "jobs" as const,
+    ...(hasPermission("jobs")
+      ? [
+          {
+            id: "jobs" as const,
+            label: `Meus Jobs (${clientJobs.length})`,
+            icon: Kanban,
+          },
+        ]
+      : []),
 
-      label: `Meus Jobs (${clientJobs.length})`,
+    ...(hasPermission("atas")
+      ? [{ id: "atas" as const, label: "Atas", icon: CalendarDays }]
+      : []),
 
-      icon: Kanban,
-    },
-
-    { id: "atas" as const, label: "Atas", icon: CalendarDays },
-
-    { id: "relatorios" as const, label: "Relatórios", icon: TrendingUp },
+    ...(hasPermission("relatorios")
+      ? [{ id: "relatorios" as const, label: "Relatórios", icon: TrendingUp }]
+      : []),
   ];
+
+  useEffect(() => {
+    if (!tabs.some((tab) => tab.id === activeTab)) {
+      const nextTab = tabs[0]?.id;
+      if (nextTab) {
+        setActiveTab(nextTab);
+      }
+    }
+  }, [accessPermissions.join("|"), activeTab]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -587,20 +681,20 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           </h2>
 
           <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
-            Consulte sua operação, acompanhe os jobs, visualize atas e
-            relatórios e confira os dados de tráfego da sua empresa.
+            Consulte somente os módulos liberados para este acesso da sua empresa.
           </p>
         </div>
 
-        {activeTab === "dashboard" && (
+        {activeTab === "dashboard" && allowedTrafficViews.length > 0 && (
           <ClientDashboardTrafego
             key={dashboardKey}
             client={client}
             showToast={showToast}
+            allowedViews={allowedTrafficViews}
           />
         )}
 
-        {activeTab === "jobs" && (
+        {activeTab === "jobs" && hasPermission("jobs") && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -798,11 +892,11 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
           </div>
         )}
 
-        {activeTab === "atas" && (
+        {activeTab === "atas" && hasPermission("atas") && (
           <ClientAtasView client={client} showToast={showToast} />
         )}
 
-        {activeTab === "relatorios" && (
+        {activeTab === "relatorios" && hasPermission("relatorios") && (
           <ClientRelatoriosView client={client} showToast={showToast} />
         )}
       </main>

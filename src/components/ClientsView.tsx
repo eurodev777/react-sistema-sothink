@@ -59,12 +59,22 @@ type ClientWithDbFields = EmpresaCliente & {
   arquivado?: boolean | number | string;
 };
 
+type ClienteAcessoPermissao =
+  | "trafego_leads"
+  | "trafego_sites"
+  | "trafego_geral"
+  | "trafego_custos"
+  | "jobs"
+  | "atas"
+  | "relatorios";
+
 interface ClienteAcessoPortal {
   id: number;
   cliente_id: string;
   nome?: string | null;
   usuario: string;
   ativo: boolean;
+  permissoes?: ClienteAcessoPermissao[];
   tem_senha?: boolean;
   data_criacao?: string | null;
   data_atualizacao?: string | null;
@@ -75,7 +85,54 @@ interface ClienteAcessoForm {
   usuario: string;
   senha: string;
   ativo: boolean;
+  permissoes: ClienteAcessoPermissao[];
 }
+
+const CLIENT_ACCESS_PERMISSION_OPTIONS: Array<{
+  id: ClienteAcessoPermissao;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "trafego_leads",
+    label: "Controle de Leads",
+    description: "Planilha de conferência diária de leads.",
+  },
+  {
+    id: "trafego_sites",
+    label: "Controle de Sites",
+    description: "Acompanhamento diário de sites.",
+  },
+  {
+    id: "trafego_geral",
+    label: "Controle Geral de Verbas",
+    description: "Campanhas, verbas, orçamento e disponibilidade.",
+  },
+  {
+    id: "trafego_custos",
+    label: "Custo por Resultado",
+    description: "Custos diários de tráfego.",
+  },
+  {
+    id: "jobs",
+    label: "Jobs",
+    description: "Consulta e solicitação de jobs.",
+  },
+  {
+    id: "atas",
+    label: "Atas",
+    description: "Consulta das atas de reunião.",
+  },
+  {
+    id: "relatorios",
+    label: "Relatórios",
+    description: "Relatórios de performance.",
+  },
+];
+
+const ALL_CLIENT_ACCESS_PERMISSIONS = CLIENT_ACCESS_PERMISSION_OPTIONS.map(
+  (item) => item.id,
+);
 
 const CLIENT_ACCESS_API =
   "https://sothink.com.br/app/api/clientes_acessos";
@@ -190,6 +247,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     usuario: "",
     senha: "",
     ativo: true,
+    permissoes: [...ALL_CLIENT_ACCESS_PERMISSIONS],
   });
 
   // Conversa compartilhada entre cliente e agência
@@ -299,6 +357,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       usuario: "",
       senha: "",
       ativo: true,
+      permissoes: [...ALL_CLIENT_ACCESS_PERMISSIONS],
     });
     setShowAccessPassword(false);
     setAccessFormOpen(false);
@@ -359,6 +418,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       usuario: "",
       senha: "",
       ativo: true,
+      permissoes: [...ALL_CLIENT_ACCESS_PERMISSIONS],
     });
     setShowAccessPassword(false);
     setAccessFormOpen(true);
@@ -371,6 +431,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       usuario: safe(acesso.usuario),
       senha: "",
       ativo: isEnabled(acesso.ativo),
+      permissoes:
+        Array.isArray(acesso.permissoes) && acesso.permissoes.length > 0
+          ? acesso.permissoes
+          : [...ALL_CLIENT_ACCESS_PERMISSIONS],
     });
     setShowAccessPassword(false);
     setAccessFormOpen(true);
@@ -389,6 +453,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       return;
     }
 
+    if (accessForm.permissoes.length === 0) {
+      showToast(
+        "error",
+        "Selecione pelo menos uma tela",
+        "Este usuário precisa ter acesso a pelo menos um módulo do portal.",
+      );
+      return;
+    }
+
     try {
       setSavingClientAccess(true);
 
@@ -404,6 +477,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       form.append("nome", accessForm.nome.trim());
       form.append("usuario", accessForm.usuario.trim());
       form.append("ativo", accessForm.ativo ? "1" : "0");
+      form.append("permissoes", JSON.stringify(accessForm.permissoes));
 
       if (accessForm.senha.trim()) {
         form.append("senha", accessForm.senha);
@@ -1798,6 +1872,96 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       </label>
                     </div>
 
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-800 dark:text-white">
+                            Telas permitidas *
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            Marque somente o que este login poderá acessar no Portal do Cliente.
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAccessForm((prev) => ({
+                                ...prev,
+                                permissoes: ["trafego_leads"],
+                              }))
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300 text-[10px] font-extrabold border border-amber-200 dark:border-amber-900/60"
+                          >
+                            Só Controle de Leads
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAccessForm((prev) => ({
+                                ...prev,
+                                permissoes: [...ALL_CLIENT_ACCESS_PERMISSIONS],
+                              }))
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300 text-[10px] font-extrabold border border-indigo-200 dark:border-indigo-900/60"
+                          >
+                            Marcar todas
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {CLIENT_ACCESS_PERMISSION_OPTIONS.map((option) => {
+                          const checked = accessForm.permissoes.includes(option.id);
+
+                          return (
+                            <label
+                              key={option.id}
+                              className={`cursor-pointer rounded-xl border p-3 transition ${
+                                checked
+                                  ? "border-indigo-400 bg-indigo-50 dark:border-indigo-700 dark:bg-indigo-950/30"
+                                  : "border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/30"
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(event) =>
+                                    setAccessForm((prev) => ({
+                                      ...prev,
+                                      permissoes: event.target.checked
+                                        ? Array.from(
+                                            new Set([
+                                              ...prev.permissoes,
+                                              option.id,
+                                            ]),
+                                          )
+                                        : prev.permissoes.filter(
+                                            (item) => item !== option.id,
+                                          ),
+                                    }))
+                                  }
+                                  className="mt-0.5 w-4 h-4 accent-indigo-600"
+                                />
+
+                                <div>
+                                  <div className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100">
+                                    {option.label}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                                    {option.description}
+                                  </div>
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
@@ -1884,6 +2048,27 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                                   <Copy className="w-4 h-4" />
                                 )}
                               </button>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {(Array.isArray(acesso.permissoes) &&
+                              acesso.permissoes.length > 0
+                                ? acesso.permissoes
+                                : ALL_CLIENT_ACCESS_PERMISSIONS
+                              ).map((permissao) => {
+                                const option = CLIENT_ACCESS_PERMISSION_OPTIONS.find(
+                                  (item) => item.id === permissao,
+                                );
+
+                                return (
+                                  <span
+                                    key={`${acesso.id}-${permissao}`}
+                                    className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-300 text-[9px] font-bold border border-indigo-100 dark:border-indigo-900/50"
+                                  >
+                                    {option?.label || permissao}
+                                  </span>
+                                );
+                              })}
                             </div>
                           </div>
 

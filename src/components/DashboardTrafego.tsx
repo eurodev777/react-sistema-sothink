@@ -757,7 +757,7 @@ const PlanilhaSitesView = () => {
 
 // ==========================================
 
-const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas";
+const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas.php";
 
 type AssinaturaStatusManual = "ATIVA" | "PAUSADA" | "CANCELADA";
 

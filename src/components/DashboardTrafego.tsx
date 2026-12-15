@@ -757,7 +757,7 @@ const PlanilhaSitesView = () => {
 
 // ==========================================
 
-const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas.php";
+const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas";
 
 type AssinaturaStatusManual = "ATIVA" | "PAUSADA" | "CANCELADA";
 
@@ -795,10 +795,42 @@ const formatDateBR = (value?: string) => {
 };
 
 const formatMoneyBR = (value: any) => {
-  const raw = String(value ?? "").trim();
+  if (value === null || value === undefined || value === "") return "-";
+
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+      ? value.toLocaleString("pt-BR", {
+          style: "currency",
+          currency: "BRL",
+        })
+      : "-";
+  }
+
+  let raw = String(value)
+    .trim()
+    .replace(/R\$/gi, "")
+    .replace(/\s+/g, "");
+
   if (!raw) return "-";
-  const number = Number(raw.replace(/\./g, "").replace(",", "."));
-  if (!Number.isFinite(number)) return raw;
+
+  // MySQL normalmente devolve DECIMAL como "125.88".
+  // Entrada brasileira pode vir como "125,88" ou "1.234,56".
+  if (raw.includes(",") && raw.includes(".")) {
+    if (raw.lastIndexOf(",") > raw.lastIndexOf(".")) {
+      // Formato brasileiro: 1.234,56
+      raw = raw.replace(/\./g, "").replace(",", ".");
+    } else {
+      // Formato internacional: 1,234.56
+      raw = raw.replace(/,/g, "");
+    }
+  } else if (raw.includes(",")) {
+    // Formato brasileiro simples: 125,88
+    raw = raw.replace(",", ".");
+  }
+
+  const number = Number(raw);
+  if (!Number.isFinite(number)) return String(value);
+
   return number.toLocaleString("pt-BR", {
     style: "currency",
     currency: "BRL",

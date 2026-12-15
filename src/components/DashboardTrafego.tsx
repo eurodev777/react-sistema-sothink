@@ -13,6 +13,10 @@ import {
   ExternalLink,
   Download,
   Activity, // <-- Novo ícone para o botão de verificar sites
+  BellRing,
+  CreditCard,
+  Pencil,
+  RefreshCw,
 } from "lucide-react";
 
 import { TrafegoView } from "./TrafegoView";
@@ -741,6 +745,730 @@ const PlanilhaSitesView = () => {
           </div>
         </div>
       )}
+
+      <ControleAssinaturasSites />
+    </div>
+  );
+};
+
+// ==========================================
+
+// 2.1 CONTROLE DE ASSINATURAS
+
+// ==========================================
+
+const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas";
+
+type AssinaturaStatusManual = "ATIVA" | "PAUSADA" | "CANCELADA";
+
+interface ControleAssinatura {
+  id: string | number;
+  cliente_id?: string;
+  empresa?: string;
+  servico?: string;
+  periodicidade?: string;
+  data_inicio?: string;
+  data_vencimento?: string;
+  valor?: string | number;
+  status?: AssinaturaStatusManual | string;
+  observacoes?: string;
+  notificar?: boolean | number | string;
+  dias_aviso?: number | string;
+  data_criacao?: string;
+  data_atualizacao?: string;
+}
+
+const PERIODICIDADES_ASSINATURA = [
+  { value: "MENSAL", label: "Mensal", meses: 1 },
+  { value: "BIMESTRAL", label: "Bimestral", meses: 2 },
+  { value: "TRIMESTRAL", label: "Trimestral", meses: 3 },
+  { value: "SEMESTRAL", label: "Semestral", meses: 6 },
+  { value: "ANUAL", label: "Anual", meses: 12 },
+  { value: "PERSONALIZADO", label: "Personalizado", meses: 0 },
+] as const;
+
+const formatDateBR = (value?: string) => {
+  const raw = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "-";
+  const [year, month, day] = raw.split("-");
+  return `${day}/${month}/${year}`;
+};
+
+const formatMoneyBR = (value: any) => {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "-";
+  const number = Number(raw.replace(/\./g, "").replace(",", "."));
+  if (!Number.isFinite(number)) return raw;
+  return number.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+};
+
+const todayInput = () => {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
+};
+
+const calcularVencimento = (inicio: string, periodicidade: string) => {
+  if (!inicio || periodicidade === "PERSONALIZADO") return "";
+
+  const option = PERIODICIDADES_ASSINATURA.find(
+    (item) => item.value === periodicidade,
+  );
+  if (!option || option.meses <= 0) return "";
+
+  const date = new Date(`${inicio}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return "";
+
+  date.setMonth(date.getMonth() + option.meses);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    "0",
+  )}-${String(date.getDate()).padStart(2, "0")}`;
+};
+
+const assinaturaAtiva = (value: any) =>
+  value === true || value === 1 || value === "1" || value === "true";
+
+const getSituacaoAssinatura = (item: ControleAssinatura) => {
+  const manual = String(item.status || "ATIVA").toUpperCase();
+  if (manual === "CANCELADA") {
+    return { label: "CANCELADA", className: "bg-slate-200 text-slate-600" };
+  }
+  if (manual === "PAUSADA") {
+    return { label: "PAUSADA", className: "bg-amber-100 text-amber-700" };
+  }
+
+  const vencimento = String(item.data_vencimento || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento)) {
+    return { label: "SEM VENCIMENTO", className: "bg-slate-100 text-slate-500" };
+  }
+
+  const hoje = new Date(`${todayInput()}T12:00:00`);
+  const data = new Date(`${vencimento}T12:00:00`);
+  const diff = Math.round((data.getTime() - hoje.getTime()) / 86400000);
+  const diasAviso = Math.max(0, Number(item.dias_aviso ?? 7) || 7);
+
+  if (diff < 0) {
+    return {
+      label: `VENCIDA HÁ ${Math.abs(diff)} DIA${Math.abs(diff) === 1 ? "" : "S"}`,
+      className: "bg-rose-100 text-rose-700",
+    };
+  }
+  if (diff === 0) {
+    return { label: "VENCE HOJE", className: "bg-rose-100 text-rose-700" };
+  }
+  if (diff <= diasAviso) {
+    return {
+      label: `VENCE EM ${diff} DIA${diff === 1 ? "" : "S"}`,
+      className: "bg-amber-100 text-amber-700",
+    };
+  }
+
+  return { label: "ATIVA", className: "bg-emerald-100 text-emerald-700" };
+};
+
+const emptyAssinaturaForm = () => {
+  const inicio = todayInput();
+  return {
+    cliente_id: "",
+    empresa: "",
+    servico: "",
+    periodicidade: "MENSAL",
+    data_inicio: inicio,
+    data_vencimento: calcularVencimento(inicio, "MENSAL"),
+    valor: "",
+    status: "ATIVA" as AssinaturaStatusManual,
+    observacoes: "",
+    notificar: true,
+    dias_aviso: "7",
+  };
+};
+
+const ControleAssinaturasSites = () => {
+  const [assinaturas, setAssinaturas] = useState<ControleAssinatura[]>([]);
+  const [clientesAssinatura, setClientesAssinatura] = useState<any[]>([]);
+  const [loadingAssinaturas, setLoadingAssinaturas] = useState(false);
+  const [savingAssinatura, setSavingAssinatura] = useState(false);
+  const [editingAssinaturaId, setEditingAssinaturaId] = useState<string | null>(
+    null,
+  );
+  const [filtroAssinatura, setFiltroAssinatura] = useState("");
+  const [filtroSituacaoAssinatura, setFiltroSituacaoAssinatura] = useState("");
+  const [formAssinatura, setFormAssinatura] = useState(emptyAssinaturaForm());
+
+  const fetchAssinaturas = async () => {
+    setLoadingAssinaturas(true);
+    try {
+      const [resAssinaturas, resClientes] = await Promise.all([
+        fetch(`${ASSINATURAS_API}?action=list`, { cache: "no-store" }),
+        fetch("https://sothink.com.br/app/api/listar?tabela=clientes", {
+          cache: "no-store",
+        }),
+      ]);
+
+      const [dataAssinaturas, dataClientes] = await Promise.all([
+        resAssinaturas.json(),
+        resClientes.json(),
+      ]);
+
+      if (!resAssinaturas.ok || dataAssinaturas?.sucesso === false) {
+        throw new Error(
+          dataAssinaturas?.erro || "Não foi possível carregar as assinaturas.",
+        );
+      }
+
+      setAssinaturas(
+        Array.isArray(dataAssinaturas?.dados) ? dataAssinaturas.dados : [],
+      );
+      setClientesAssinatura(Array.isArray(dataClientes) ? dataClientes : []);
+    } catch (error) {
+      console.error("Erro ao carregar assinaturas:", error);
+      setAssinaturas([]);
+    } finally {
+      setLoadingAssinaturas(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAssinaturas();
+  }, []);
+
+  const resetAssinaturaForm = () => {
+    setEditingAssinaturaId(null);
+    setFormAssinatura(emptyAssinaturaForm());
+  };
+
+  const handleAssinaturaField = (field: string, value: any) => {
+    setFormAssinatura((prev) => {
+      const next = { ...prev, [field]: value };
+
+      if (field === "cliente_id") {
+        const cliente = clientesAssinatura.find(
+          (item) => String(item.id) === String(value),
+        );
+        if (cliente) {
+          next.empresa =
+            cliente.nome_fantasia || cliente.razao_social || next.empresa;
+        }
+      }
+
+      if (field === "data_inicio" || field === "periodicidade") {
+        const inicio = field === "data_inicio" ? value : next.data_inicio;
+        const periodo =
+          field === "periodicidade" ? value : next.periodicidade;
+        const vencimento = calcularVencimento(inicio, periodo);
+        if (vencimento) next.data_vencimento = vencimento;
+      }
+
+      return next;
+    });
+  };
+
+  const salvarAssinatura = async (event: React.FormEvent) => {
+    event.preventDefault();
+
+    if (!formAssinatura.empresa.trim()) {
+      alert("Informe a empresa / cliente.");
+      return;
+    }
+    if (!formAssinatura.servico.trim()) {
+      alert("Informe a assinatura / serviço.");
+      return;
+    }
+    if (!formAssinatura.data_vencimento) {
+      alert("Informe a data de vencimento.");
+      return;
+    }
+
+    setSavingAssinatura(true);
+    try {
+      const form = new FormData();
+      form.append("action", editingAssinaturaId ? "update" : "create");
+      if (editingAssinaturaId) form.append("id", editingAssinaturaId);
+
+      Object.entries(formAssinatura).forEach(([key, value]) => {
+        form.append(
+          key,
+          typeof value === "boolean" ? (value ? "1" : "0") : String(value ?? ""),
+        );
+      });
+
+      const response = await fetch(ASSINATURAS_API, {
+        method: "POST",
+        body: form,
+      });
+      const data = await response.json();
+
+      if (!response.ok || data?.sucesso === false) {
+        throw new Error(data?.erro || "Não foi possível salvar a assinatura.");
+      }
+
+      resetAssinaturaForm();
+      await fetchAssinaturas();
+    } catch (error: any) {
+      alert(error?.message || "Erro ao salvar a assinatura.");
+    } finally {
+      setSavingAssinatura(false);
+    }
+  };
+
+  const editarAssinatura = (item: ControleAssinatura) => {
+    setEditingAssinaturaId(String(item.id));
+    setFormAssinatura({
+      cliente_id: String(item.cliente_id || ""),
+      empresa: String(item.empresa || ""),
+      servico: String(item.servico || ""),
+      periodicidade: String(item.periodicidade || "MENSAL"),
+      data_inicio: String(item.data_inicio || "").slice(0, 10),
+      data_vencimento: String(item.data_vencimento || "").slice(0, 10),
+      valor: String(item.valor ?? ""),
+      status: String(item.status || "ATIVA") as AssinaturaStatusManual,
+      observacoes: String(item.observacoes || ""),
+      notificar: assinaturaAtiva(item.notificar),
+      dias_aviso: String(item.dias_aviso ?? 7),
+    });
+
+    window.setTimeout(() => {
+      document
+        .getElementById("form-controle-assinaturas")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+  };
+
+  const excluirAssinatura = async (item: ControleAssinatura) => {
+    if (!window.confirm(`Excluir a assinatura ${item.servico || ""}?`)) return;
+
+    const form = new FormData();
+    form.append("action", "delete");
+    form.append("id", String(item.id));
+
+    const response = await fetch(ASSINATURAS_API, {
+      method: "POST",
+      body: form,
+    });
+    const data = await response.json();
+
+    if (!response.ok || data?.sucesso === false) {
+      alert(data?.erro || "Não foi possível excluir.");
+      return;
+    }
+
+    if (editingAssinaturaId === String(item.id)) resetAssinaturaForm();
+    await fetchAssinaturas();
+  };
+
+  const renovarAssinatura = async (item: ControleAssinatura) => {
+    if (String(item.periodicidade || "") === "PERSONALIZADO") {
+      editarAssinatura(item);
+      alert(
+        "Periodicidade personalizada: ajuste manualmente a nova data de vencimento.",
+      );
+      return;
+    }
+
+    if (
+      !window.confirm(
+        `Renovar ${item.servico || "esta assinatura"} conforme a periodicidade ${item.periodicidade || ""}?`,
+      )
+    ) {
+      return;
+    }
+
+    const form = new FormData();
+    form.append("action", "renew");
+    form.append("id", String(item.id));
+
+    const response = await fetch(ASSINATURAS_API, {
+      method: "POST",
+      body: form,
+    });
+    const data = await response.json();
+
+    if (!response.ok || data?.sucesso === false) {
+      alert(data?.erro || "Não foi possível renovar.");
+      return;
+    }
+
+    await fetchAssinaturas();
+  };
+
+  const assinaturasFiltradas = assinaturas.filter((item) => {
+    const busca = filtroAssinatura.trim().toLowerCase();
+    const situacao = getSituacaoAssinatura(item).label;
+
+    const bateBusca =
+      !busca ||
+      String(item.empresa || "").toLowerCase().includes(busca) ||
+      String(item.servico || "").toLowerCase().includes(busca);
+
+    const bateSituacao =
+      !filtroSituacaoAssinatura ||
+      (filtroSituacaoAssinatura === "VENCIDA" && situacao.startsWith("VENCIDA")) ||
+      (filtroSituacaoAssinatura === "VENCENDO" &&
+        (situacao.startsWith("VENCE EM") || situacao === "VENCE HOJE")) ||
+      (filtroSituacaoAssinatura === "ATIVA" && situacao === "ATIVA") ||
+      situacao === filtroSituacaoAssinatura;
+
+    return bateBusca && bateSituacao;
+  });
+
+  const totalVencidas = assinaturas.filter((item) =>
+    getSituacaoAssinatura(item).label.startsWith("VENCIDA"),
+  ).length;
+  const totalVencendo = assinaturas.filter((item) => {
+    const label = getSituacaoAssinatura(item).label;
+    return label.startsWith("VENCE EM") || label === "VENCE HOJE";
+  }).length;
+  const totalAtivas = assinaturas.filter(
+    (item) => getSituacaoAssinatura(item).label === "ATIVA",
+  ).length;
+
+  return (
+    <div className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-6">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <CreditCard className="w-5 h-5 text-indigo-500" />
+            Controle de Assinaturas
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Hospedagens, domínios, licenças, softwares e outros serviços recorrentes.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 w-full xl:w-auto">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
+            <div className="text-[9px] uppercase font-black text-emerald-600">Ativas</div>
+            <div className="text-lg font-black text-emerald-700">{totalAtivas}</div>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center">
+            <div className="text-[9px] uppercase font-black text-amber-600">Vencendo</div>
+            <div className="text-lg font-black text-amber-700">{totalVencendo}</div>
+          </div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-center">
+            <div className="text-[9px] uppercase font-black text-rose-600">Vencidas</div>
+            <div className="text-lg font-black text-rose-700">{totalVencidas}</div>
+          </div>
+        </div>
+      </div>
+
+      <form
+        id="form-controle-assinaturas"
+        onSubmit={salvarAssinatura}
+        className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
+            {editingAssinaturaId ? "Editar assinatura" : "Nova assinatura"}
+          </div>
+          {editingAssinaturaId && (
+            <button
+              type="button"
+              onClick={resetAssinaturaForm}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-white"
+            >
+              Cancelar edição
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Cliente</span>
+            <select
+              value={formAssinatura.cliente_id}
+              onChange={(e) => handleAssinaturaField("cliente_id", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="">Selecionar cliente...</option>
+              {clientesAssinatura.map((cliente) => (
+                <option key={cliente.id} value={cliente.id}>
+                  {cliente.nome_fantasia || cliente.razao_social || cliente.id}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Empresa *</span>
+            <input
+              value={formAssinatura.empresa}
+              onChange={(e) => handleAssinaturaField("empresa", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="Empresa / cliente"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Assinatura / Serviço *</span>
+            <input
+              value={formAssinatura.servico}
+              onChange={(e) => handleAssinaturaField("servico", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="Ex.: Hospedagem, domínio, Adobe..."
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Periodicidade</span>
+            <select
+              value={formAssinatura.periodicidade}
+              onChange={(e) => handleAssinaturaField("periodicidade", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              {PERIODICIDADES_ASSINATURA.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Início</span>
+            <input
+              type="date"
+              value={formAssinatura.data_inicio}
+              onChange={(e) => handleAssinaturaField("data_inicio", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Vencimento *</span>
+            <input
+              type="date"
+              value={formAssinatura.data_vencimento}
+              onChange={(e) => handleAssinaturaField("data_vencimento", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Valor</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={formAssinatura.valor}
+              onChange={(e) => handleAssinaturaField("valor", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="0,00"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Status</span>
+            <select
+              value={formAssinatura.status}
+              onChange={(e) => handleAssinaturaField("status", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="ATIVA">Ativa</option>
+              <option value="PAUSADA">Pausada</option>
+              <option value="CANCELADA">Cancelada</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-3">
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Avisar antes</span>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min="0"
+                max="365"
+                value={formAssinatura.dias_aviso}
+                onChange={(e) => handleAssinaturaField("dias_aviso", e.target.value)}
+                className="w-20 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <span className="text-xs text-slate-500">dias</span>
+            </div>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase font-black text-slate-500">Observações</span>
+            <input
+              value={formAssinatura.observacoes}
+              onChange={(e) => handleAssinaturaField("observacoes", e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="Conta, fornecedor, responsável, detalhes..."
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formAssinatura.notificar}
+              onChange={(e) => handleAssinaturaField("notificar", e.target.checked)}
+              className="w-4 h-4 accent-indigo-600"
+            />
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <BellRing className="w-4 h-4 text-indigo-500" />
+              Notificar todos os colaboradores sobre vencimento
+            </span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={savingAssinatura}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2"
+          >
+            {savingAssinatura ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            {editingAssinaturaId ? "Salvar alterações" : "Cadastrar assinatura"}
+          </button>
+        </div>
+      </form>
+
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="font-extrabold text-slate-800 dark:text-slate-100">
+            Assinaturas cadastradas ({assinaturasFiltradas.length})
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={filtroAssinatura}
+              onChange={(e) => setFiltroAssinatura(e.target.value)}
+              placeholder="Buscar empresa ou serviço..."
+              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+            <select
+              value={filtroSituacaoAssinatura}
+              onChange={(e) => setFiltroSituacaoAssinatura(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="">Todas as situações</option>
+              <option value="ATIVA">Ativas</option>
+              <option value="VENCENDO">Vencendo</option>
+              <option value="VENCIDA">Vencidas</option>
+              <option value="PAUSADA">Pausadas</option>
+              <option value="CANCELADA">Canceladas</option>
+            </select>
+          </div>
+        </div>
+
+        {loadingAssinaturas ? (
+          <div className="py-12 flex items-center justify-center">
+            <Loader2 className="w-7 h-7 animate-spin text-indigo-500" />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] text-xs">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="px-3 py-3 text-left">Empresa</th>
+                  <th className="px-3 py-3 text-left">Assinatura / Serviço</th>
+                  <th className="px-3 py-3 text-left">Período</th>
+                  <th className="px-3 py-3 text-center">Início</th>
+                  <th className="px-3 py-3 text-center">Vencimento</th>
+                  <th className="px-3 py-3 text-right">Valor</th>
+                  <th className="px-3 py-3 text-center">Aviso</th>
+                  <th className="px-3 py-3 text-center">Situação</th>
+                  <th className="px-3 py-3 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {assinaturasFiltradas.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
+                      Nenhuma assinatura cadastrada.
+                    </td>
+                  </tr>
+                ) : (
+                  assinaturasFiltradas.map((item) => {
+                    const situacao = getSituacaoAssinatura(item);
+                    return (
+                      <tr key={item.id} className="bg-white dark:bg-slate-900/60">
+                        <td className="px-3 py-3 font-extrabold text-slate-800 dark:text-slate-100">
+                          {item.empresa || "-"}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="font-bold text-slate-700 dark:text-slate-200">
+                            {item.servico || "-"}
+                          </div>
+                          {item.observacoes && (
+                            <div className="text-[10px] text-slate-400 mt-0.5 max-w-[260px] truncate">
+                              {item.observacoes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
+                          {PERIODICIDADES_ASSINATURA.find(
+                            (p) => p.value === item.periodicidade,
+                          )?.label || item.periodicidade || "-"}
+                        </td>
+                        <td className="px-3 py-3 text-center font-mono">
+                          {formatDateBR(item.data_inicio)}
+                        </td>
+                        <td className="px-3 py-3 text-center font-mono font-bold">
+                          {formatDateBR(item.data_vencimento)}
+                        </td>
+                        <td className="px-3 py-3 text-right font-bold">
+                          {formatMoneyBR(item.valor)}
+                        </td>
+                        <td className="px-3 py-3 text-center">
+                          {assinaturaAtiva(item.notificar) ? (
+                            <span className="inline-flex items-center gap-1 text-indigo-600 font-bold">
+                              <BellRing className="w-3.5 h-3.5" />
+                              {Number(item.dias_aviso ?? 7)}d
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Desligado</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-center">
+                          <span className={`inline-flex px-2 py-1 rounded-full text-[9px] font-black ${situacao.className}`}>
+                            {situacao.label}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => renovarAssinatura(item)}
+                              className="p-2 rounded-lg text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                              title="Renovar assinatura"
+                            >
+                              <RefreshCw className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => editarAssinatura(item)}
+                              className="p-2 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+                              title="Editar"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => excluirAssinatura(item)}
+                              className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                              title="Excluir"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

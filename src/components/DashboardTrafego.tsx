@@ -16,7 +16,7 @@ import {
   BellRing,
   CreditCard,
   Pencil,
-  RefreshCw,
+  CheckCircle2,
 } from "lucide-react";
 
 import { TrafegoView } from "./TrafegoView";
@@ -757,9 +757,9 @@ const PlanilhaSitesView = () => {
 
 // ==========================================
 
-const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas";
+const ASSINATURAS_API = "https://sothink.com.br/app/api/assinaturas.php";
 
-type AssinaturaStatusManual = "ATIVA" | "PAUSADA" | "CANCELADA";
+type AssinaturaStatusManual = "ATIVA" | "PAGA" | "PAUSADA" | "CANCELADA";
 
 interface ControleAssinatura {
   id: string | number;
@@ -813,18 +813,13 @@ const formatMoneyBR = (value: any) => {
 
   if (!raw) return "-";
 
-  // MySQL normalmente devolve DECIMAL como "125.88".
-  // Entrada brasileira pode vir como "125,88" ou "1.234,56".
   if (raw.includes(",") && raw.includes(".")) {
     if (raw.lastIndexOf(",") > raw.lastIndexOf(".")) {
-      // Formato brasileiro: 1.234,56
       raw = raw.replace(/\./g, "").replace(",", ".");
     } else {
-      // Formato internacional: 1,234.56
       raw = raw.replace(/,/g, "");
     }
   } else if (raw.includes(",")) {
-    // Formato brasileiro simples: 125,88
     raw = raw.replace(",", ".");
   }
 
@@ -866,6 +861,11 @@ const assinaturaAtiva = (value: any) =>
 
 const getSituacaoAssinatura = (item: ControleAssinatura) => {
   const manual = String(item.status || "ATIVA").toUpperCase();
+
+  if (manual === "PAGA") {
+    return { label: "PAGA", className: "bg-emerald-100 text-emerald-700" };
+  }
+
   if (manual === "CANCELADA") {
     return { label: "CANCELADA", className: "bg-slate-200 text-slate-600" };
   }
@@ -1092,25 +1092,17 @@ const ControleAssinaturasSites = () => {
     await fetchAssinaturas();
   };
 
-  const renovarAssinatura = async (item: ControleAssinatura) => {
-    if (String(item.periodicidade || "") === "PERSONALIZADO") {
-      editarAssinatura(item);
-      alert(
-        "Periodicidade personalizada: ajuste manualmente a nova data de vencimento.",
-      );
-      return;
-    }
-
+  const marcarAssinaturaPaga = async (item: ControleAssinatura) => {
     if (
       !window.confirm(
-        `Renovar ${item.servico || "esta assinatura"} conforme a periodicidade ${item.periodicidade || ""}?`,
+        `Marcar ${item.servico || "esta assinatura"} como paga? A data de vencimento NÃO será alterada.`,
       )
     ) {
       return;
     }
 
     const form = new FormData();
-    form.append("action", "renew");
+    form.append("action", "pay");
     form.append("id", String(item.id));
 
     const response = await fetch(ASSINATURAS_API, {
@@ -1120,7 +1112,7 @@ const ControleAssinaturasSites = () => {
     const data = await response.json();
 
     if (!response.ok || data?.sucesso === false) {
-      alert(data?.erro || "Não foi possível renovar.");
+      alert(data?.erro || "Não foi possível marcar como paga.");
       return;
     }
 
@@ -1157,6 +1149,9 @@ const ControleAssinaturasSites = () => {
   const totalAtivas = assinaturas.filter(
     (item) => getSituacaoAssinatura(item).label === "ATIVA",
   ).length;
+  const totalPagas = assinaturas.filter(
+    (item) => getSituacaoAssinatura(item).label === "PAGA",
+  ).length;
 
   return (
     <div className="space-y-4 border-t border-slate-200 dark:border-slate-800 pt-6">
@@ -1171,10 +1166,14 @@ const ControleAssinaturasSites = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 w-full xl:w-auto">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
             <div className="text-[9px] uppercase font-black text-emerald-600">Ativas</div>
             <div className="text-lg font-black text-emerald-700">{totalAtivas}</div>
+          </div>
+          <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-center">
+            <div className="text-[9px] uppercase font-black text-blue-600">Pagas</div>
+            <div className="text-lg font-black text-blue-700">{totalPagas}</div>
           </div>
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center">
             <div className="text-[9px] uppercase font-black text-amber-600">Vencendo</div>
@@ -1300,6 +1299,7 @@ const ControleAssinaturasSites = () => {
               className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               <option value="ATIVA">Ativa</option>
+              <option value="PAGA">Paga</option>
               <option value="PAUSADA">Pausada</option>
               <option value="CANCELADA">Cancelada</option>
             </select>
@@ -1382,6 +1382,7 @@ const ControleAssinaturasSites = () => {
             >
               <option value="">Todas as situações</option>
               <option value="ATIVA">Ativas</option>
+              <option value="PAGA">Pagas</option>
               <option value="VENCENDO">Vencendo</option>
               <option value="VENCIDA">Vencidas</option>
               <option value="PAUSADA">Pausadas</option>
@@ -1468,11 +1469,16 @@ const ControleAssinaturasSites = () => {
                           <div className="flex items-center justify-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => renovarAssinatura(item)}
-                              className="p-2 rounded-lg text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                              title="Renovar assinatura"
+                              onClick={() => marcarAssinaturaPaga(item)}
+                              disabled={String(item.status || "").toUpperCase() === "PAGA"}
+                              className="p-2 rounded-lg text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-30 disabled:cursor-not-allowed"
+                              title={
+                                String(item.status || "").toUpperCase() === "PAGA"
+                                  ? "Assinatura já está paga"
+                                  : "Marcar como paga sem alterar o vencimento"
+                              }
                             >
-                              <RefreshCw className="w-4 h-4" />
+                              <CheckCircle2 className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
